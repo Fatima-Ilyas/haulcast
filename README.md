@@ -3,6 +3,13 @@
 Enter an origin, destination, departure time and load weight. Haulcast compares up to 3 truck routes using the
 forecast at each checkpoint's estimated arrival time, and ranks them by risk, then time.
 
+## Links
+- Live app: https://truck-routing-chi.vercel.app
+- Video walkthrough: YOUR_LOOM_LINK
+
+## Tech stack
+React, Vite and Leaflet · Django · TomTom (geocoding and truck routing) · Open-Meteo (weather)
+
 ## Run locally
 Get a free key at developer.tomtom.com. Open-Meteo needs none.
 
@@ -84,11 +91,3 @@ really arrive later, so later checkpoints may be assessed against the forecast f
 - Shared table boundaries go to the higher level, except exactly 1.00 in rain (Severe) and 3.0 in snow (Severe).
 - Vehicle weight = 35,000 lb empty truck + load. Load rules use the load alone.
 - The heatmap shows risk level (not one weather variable), 0–48 h from departure.
-
-## Loom outline (about 7 minutes)
-1. Problem and a live route comparison, including "Why Route 1?" (1 min)
-2. Checkpoints, ETAs, popups, interval switch (1.5 min)
-3. Heatmap slider and Play (1 min)
-4. risk.py, tests and ranking order (time only breaks ties) (2 min)
-5. services.py: routing, sampling, forecast batching and caching (1 min)
-6. Assumptions and next steps (0.5 min)

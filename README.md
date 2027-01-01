@@ -5,7 +5,7 @@ forecast at each checkpoint's estimated arrival time, and ranks them by risk, th
 
 ## Links
 - Live app: https://truck-routing-chi.vercel.app
-- Video walkthrough: YOUR_LOOM_LINK
+- Video walkthrough: https://www.loom.com/share/c79a7e56af364b748ba5f492199f2241
 
 ## Tech stack
 React, Vite and Leaflet · Django · TomTom (geocoding and truck routing) · Open-Meteo (weather)

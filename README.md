@@ -78,11 +78,47 @@ Each checkpoint's ETA is the departure time plus its share of TomTom's driving t
 really arrive later, so later checkpoints may be assessed against the forecast for the wrong hours.
 
 ## Weather grid and caching
-- Forecasts come from a shared **0.2° grid** (roughly 14 miles north–south). Each checkpoint and heatmap point is
-  rounded to the nearest grid point, and nearby points and routes share one Open-Meteo forecast.
+- Forecasts come from shared grids. Each checkpoint is rounded to the nearest point of a **0.2° grid** (roughly
+  14 miles north–south), and all routes and the heatmap are fetched together, so a shared place is fetched once.
 - Heatmap points are the routes sampled every 50 miles, plus points 0.4° to each side, deduplicated at 0.4° spacing.
+- A plan asks for at most **550 locations**, because Open-Meteo's free tier allows 600 a minute and counts each
+  location as a call. Checkpoints are never removed; long trips use less detailed weather instead (below).
 - Grid forecasts are cached in memory for 1 hour, at most 5,000 entries (oldest dropped first). Geocoding and
   routing responses are cached for 15 minutes. Caches are per server process or instance and empty on restart.
+
+### Accuracy trade-off on long trips
+If a plan would need more than 550 locations, these are tried in order until it fits:
+
+| Step | Checkpoint grid | Heatmap point uses a checkpoint forecast within | Otherwise its own grid |
+|------|-----------------|--------------------------------------------------|------------------------|
+| 1    | 0.2°            | (same grid point only)                           | 0.4°                   |
+| 2    | 0.2°            | 0.2°                                             | 0.4°                   |
+| 3    | 0.2°            | 0.4°                                             | 0.8°                   |
+| 4    | 0.2°            | 0.6°                                             | 1.2°                   |
+| 5    | 0.3°            | 0.6°                                             | 1.2°                   |
+| 6    | 0.4°            | 0.8°                                             | 1.6°                   |
+
+Beyond step 6 the grids keep growing by half until the plan fits.
+
+- **The heatmap loses detail first.** Its circles stay in the same places, but on a long trip a circle beside the
+  road often shows the weather on the road. At step 3 the forecast can come from about 35 miles away, at step 4 about
+  50. Local storms beside the route can be missed or drawn in the wrong place, and "Highest in corridor" can change.
+- **Checkpoint risk and route ranking are unaffected through step 4.** On a coarser checkpoint grid (step 5 onward),
+  a forecast can come from about 13 miles away (0.3°) or 17 miles (0.4°) instead of 9, which can change a
+  checkpoint's risk level and so the ranking.
+- The step depends on the trip's length, route overlap and interval, so the same road can get slightly different
+  heatmap weather in two different plans.
+
+In a test with three synthetic Los Angeles–Chicago routes of 2,000 miles and 10-mile checkpoints, the locations fell
+from 1,052 to 524 (step 3), with all 603 checkpoints kept. Real road geometry will give somewhat different counts.
+
+### Rate limits
+- One long plan can use most of a minute's allowance. If Open-Meteo reports its **per-minute** limit, the app shows a
+  60-second countdown and retries once. The wait is in the browser, so it doesn't count toward Vercel's 120 s.
+- The free tier also allows 5,000 locations an hour and 10,000 a day (about 19 uncached 2,000-mile plans). These
+  limits are not retried; the app shows the error.
+- The limits apply per IP address, and a Vercel backend may share its address with other apps.
+- The backend gives itself 100 seconds for a plan and stops with an error instead of starting more calls.
 
 ## Decisions and assumptions
 - TomTom gives truck-mode routing. If it returns under 3 routes, detours are forced through a via point; a detour is

@@ -30,6 +30,7 @@ function App() {
   const [form, setForm] = useState({ origin: "Denver, CO", destination: "Cheyenne, WY", departure: soon, load: 35000, interval: 25 });
   const [plan, setPlan] = useState(null), [selected, setSelected] = useState(0), [hour, setHour] = useState(0);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [playing, setPlaying] = useState(false);
+  const [retry, setRetry] = useState(null); // {body, seconds} while waiting out the weather rate limit
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   useEffect(() => {
@@ -44,16 +45,36 @@ function App() {
     setPlaying(!playing);
   }
 
-  async function submit(e) {
-    e.preventDefault();
+  useEffect(() => {
+    if (!retry) return;
+    if (retry.seconds === 0) {
+      setRetry(null);
+      requestPlan(retry.body, false);
+      return;
+    }
+    const id = setTimeout(() => setRetry({ ...retry, seconds: retry.seconds - 1 }), 1000);
+    return () => clearTimeout(id);
+  }, [retry]);
+
+  // The wait happens here, not on the server, so no request comes near the proxy's 120 s limit.
+  async function requestPlan(body, mayRetry) {
     setBusy(true); setError(""); setPlaying(false);
     try {
-      const res = await fetch("/api/plan", { method: "POST", body: JSON.stringify({ ...form, departure: new Date(form.departure).toISOString() }) });
+      const res = await fetch("/api/plan", { method: "POST", body });
       const data = await res.json().catch(() => ({ error: `The server returned an error (${res.status}). Try again.` }));
+      if (res.status === 429 && data.retry_after) {
+        if (mayRetry) return setRetry({ body, seconds: data.retry_after }); // stays busy
+        throw new Error(`${data.error} Wait a minute, then try again.`);
+      }
       if (!res.ok) throw new Error(data.error);
       setPlan(data); setSelected(data.routes[0].id); setHour(0);
     } catch (err) { setError(err.message); }
     setBusy(false);
+  }
+
+  function submit(e) {
+    e.preventDefault();
+    requestPlan(JSON.stringify({ ...form, departure: new Date(form.departure).toISOString() }), true);
   }
 
   const best = plan?.routes[0];
@@ -76,6 +97,7 @@ function App() {
           </form>
           <div className="alerts">
             {error && <p role="alert" className="alert">{error}</p>}
+            {retry && <p role="status" className="alert">The weather service's per-minute limit was reached. Retrying in {retry.seconds} s.</p>}
             {best?.risk_miles[4] > 0 && <p className="alert">Every route has No Travel conditions. Delay this trip.</p>}
             {plan && plan.routes.length < 3 && <p className="alert">Only {plan.routes.length} distinct truck route(s) found.</p>}
           </div>

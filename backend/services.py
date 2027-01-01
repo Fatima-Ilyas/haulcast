@@ -8,6 +8,18 @@ import requests
 from django.core.cache import cache
 
 TRUCK_EMPTY_LB = 35000  # assumption: tractor + empty trailer
+REQUEST_BUDGET = 100     # seconds for one plan; the Vercel proxy gives up at 120
+_request = threading.local()
+
+class RateLimited(ValueError):
+    """Open-Meteo's per-minute limit. Worth retrying after `retry_after` seconds."""
+    retry_after = 60
+
+def start_clock():
+    _request.deadline = time.monotonic() + REQUEST_BUDGET
+
+def time_left():
+    return getattr(_request, "deadline", math.inf) - time.monotonic()
 
 def get_json(url, params, keep=900):
     # Hashed because the URL and params hold the API key, and Django can print cache keys in warnings.
@@ -15,10 +27,17 @@ def get_json(url, params, keep=900):
     data = cache.get(key)
     if data is None:
         for wait in (1, 3, 6, None):
-            res = requests.get(url, params=params, timeout=60)
-            if res.status_code != 429 or wait is None:
+            left = time_left()
+            if left <= 0:
+                raise ValueError("Planning took too long. Try again.")
+            res = requests.get(url, params=params, timeout=min(60, left))
+            # Open-Meteo's minute, hour and day limits won't clear within a few seconds.
+            if res.status_code != 429 or "API request limit exceeded" in res.text \
+                    or wait is None or wait >= time_left():
                 break
             time.sleep(wait)
+        if res.status_code == 429 and "Minutely API request limit" in res.text:
+            raise RateLimited("The weather service's per-minute limit was reached.")
         if not res.ok:
             host = url.split("/")[2]
             # This message reaches the browser. Remove the API key before truncating,
@@ -106,11 +125,46 @@ def store_cells(entries):
                 break
             del _cells[first]
 
+MAX_LOCATIONS = 550  # per plan; Open-Meteo's free tier allows 600 a minute
+
+def grids():
+    """(checkpoint grid, heatmap grid, reuse distance) in degrees, finest first."""
+    yield from [(.2, .4, 0), (.2, .4, .2), (.2, .8, .4), (.2, 1.2, .6),
+                (.3, 1.2, .6), (.4, 1.6, .8)]
+    step = .4
+    while True:  # very long trips: keep coarsening until the plan fits
+        step *= 1.5
+        yield step, step * 4, step * 2
+
+def snap(point, step):
+    return tuple(round(round(v / step) * step, 2) for v in point)
+
+def share_cells(points, heat_points):
+    """Choose where to fetch weather for each checkpoint and heatmap point.
+
+    A heatmap point uses a checkpoint's cell if one is within `reach`, otherwise a cell
+    on its own coarser grid. Returns (checkpoint cells, heatmap cells) in input order,
+    from the finest grids needing at most MAX_LOCATIONS different cells.
+    """
+    for step, heat_step, reach in grids():
+        cells = [snap(p, step) for p in points]
+        used = list(dict.fromkeys(cells))
+        heat = []
+        for lat, lon in heat_points:
+            if reach:
+                gap, near = min((max(abs(c[0] - lat), abs(c[1] - lon)), c) for c in used)
+                if gap <= reach + 1e-9:
+                    heat.append(near)
+                    continue
+            heat.append(snap((lat, lon), heat_step))
+        if len(set(cells + heat)) <= MAX_LOCATIONS:
+            return cells, heat
+
 def forecasts(coords, start, end):
-    """Hourly [wind, rain, snow] per coordinate, shared across a 0.2° grid."""
+    """Hourly [wind, rain, snow] per coordinate. Repeated coordinates are fetched once."""
     fmt = lambda t: t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:00")
     span = (fmt(start), fmt(end))
-    keys = [(round(c[0] * 5) / 5, round(c[1] * 5) / 5, *span) for c in coords]
+    keys = [(round(c[0], 2), round(c[1], 2), *span) for c in coords]
     # Results are held locally, so eviction can't remove a cell this request still needs.
     found = cached_cells(keys)
     missing = [k for k in dict.fromkeys(keys) if k not in found]

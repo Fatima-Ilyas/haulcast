@@ -29,17 +29,26 @@ def build_plan(body):
         raise ValueError("Use a 10, 25 or 50 mile interval and a load of 0–80,000 lb.")
     if depart < now - timedelta(hours=1):
         raise ValueError("Departure is in the past.")
+    services.start_clock()
     a, b = services.geocode(body["origin"]), services.geocode(body["destination"])
     routes = services.three_routes(a, b, load)
     start = depart.replace(minute=0, second=0, microsecond=0)
     end = depart + timedelta(hours=max(49, max(r["hours"] for r in routes) + 2))
     hour = lambda t: math.ceil((t - start).total_seconds() / 3600)
 
+    # Checkpoints of all routes and the heatmap are fetched together, so they can share forecasts.
+    samples = [services.sample(r["coords"], r["miles"], every) for r in routes]
+    # Heatmap: route points plus both sides, deduplicated on a 0.4° grid.
+    heat_points = sorted({(round((lat+d)*2.5)/2.5, round((lon+d2)*2.5)/2.5)
+        for r in routes for _, (lat, lon) in services.sample(r["coords"], r["miles"], 50)
+        for d in (-.4, 0, .4) for d2 in (-.4, 0, .4)})
+    cells, heat_cells = services.share_cells([c for s in samples for _, c in s], heat_points)
+    data = services.forecasts(cells + heat_cells, start, end)
+    series_for = iter(data[:len(cells)])
+
     for n, route in enumerate(routes):
-        samples = services.sample(route["coords"], route["miles"], every)
-        data = services.forecasts([c for _, c in samples], start, end)
         points = []
-        for (mile, (lat, lon)), series in zip(samples, data):
+        for (mile, (lat, lon)), series in zip(samples[n], series_for):
             eta = depart + timedelta(hours=route["hours"] * mile / route["miles"])
             wind, rain, snow = series[hour(eta)]
             points.append({"lat": lat, "lon": lon, "mile": round(mile, 1), "eta": eta.isoformat(),
@@ -50,14 +59,10 @@ def build_plan(body):
                      coords=route["coords"][::max(1, len(route["coords"]) // 1500)] + [route["coords"][-1]])
     routes.sort(key=risk.rank_key)
 
-    # Heatmap: route points plus both sides, deduplicated on a 0.4° grid.
-    cells = sorted({(round((lat+d)*2.5)/2.5, round((lon+d2)*2.5)/2.5)
-             for r in routes for _, (lat, lon) in services.sample(r["coords"], r["miles"], 50)
-             for d in (-.4, 0, .4) for d2 in (-.4, 0, .4)})
     first = hour(depart)
     heat = [{"lat": c[0], "lon": c[1], "wx": series[first:first+49],
              "risk": [risk.score(*v, load) for v in series[first:first+49]]}
-            for c, series in zip(cells, services.forecasts(cells, start, end))]
+            for c, series in zip(heat_points, data[len(cells):])]
     return {"routes": routes, "heat": heat, "departure": depart.isoformat()}
 
 @csrf_exempt
@@ -67,6 +72,8 @@ def plan(request):
         return JsonResponse(build_plan(json.loads(request.body)))
     except (KeyError, TypeError):
         return JsonResponse({"error": "A field is missing, or TOMTOM_KEY isn't set."}, status=400)
+    except services.RateLimited as e:
+        return JsonResponse({"error": str(e), "retry_after": e.retry_after}, status=429)
     except ValueError as e:
         return JsonResponse({"error": str(e)}, status=400)
     except requests.RequestException as e:

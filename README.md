@@ -49,7 +49,9 @@ needed. The TomTom key stays on the backend.
 
 ## What the app shows
 - A card per route (recommended label, worst risk, distance, duration, average risk, miles at each risk level)
-  and a "Why Route 1?" comparison with Route 2.
+  and a "Why Route 1?" box. It puts Route 1 beside every other route (No Travel, Severe and High miles, average risk,
+  driving time), gives a short reason for each comparison and highlights the first measure that differs. With only one
+  route it shows that route's values and says there is nothing to compare.
 - A checkpoint table for the selected route (mile, ETA, wind, risk).
 - A map with every route and its checkpoints: the selected route is solid, the others dashed. Hover a route for its
   summary; hover or click a checkpoint for risk, ETA, wind, rain and snow.

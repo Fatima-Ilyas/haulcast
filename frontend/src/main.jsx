@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import MapView from "./MapView";
+import Why from "./Why";
 import { COLORS, LEVELS, ROUTE_COLORS, duration, time, timeZone, worst } from "./shared";
 import "./style.css";
 
@@ -9,27 +10,6 @@ const FIELDS = [["origin", "Origin", "text"], ["destination", "Destination", "te
   ["departure", "Departure (your local time)", "datetime-local"], ["load", "Load weight (lb)", "number"]];
 
 const Badge = ({ level }) => <span className={`badge level-${level}`} style={{ background: COLORS[level] }}>{LEVELS[level]}</span>;
-
-// Same order as rank_key in backend/risk.py. The first difference decides.
-const CRITERIA = [
-  { name: "No Travel", get: (r) => r.risk_miles[4], show: (v) => `${v} mi`, wins: "has fewer No Travel miles" },
-  { name: "Severe", get: (r) => r.risk_miles[3], show: (v) => `${v} mi`, wins: "has fewer Severe miles" },
-  { name: "High", get: (r) => r.risk_miles[2], show: (v) => `${v} mi`, wins: "has fewer High miles" },
-  { name: "Average risk", get: (r) => r.avg_risk, show: (v) => v.toFixed(3), wins: "has a lower average risk" },
-  { name: "Time", get: (r) => r.hours, show: duration, wins: "is faster" },
-];
-
-function Why({ first, second }) {
-  const decider = CRITERIA.find((c) => c.get(first) !== c.get(second));
-  return (
-    <div className="card why">
-      <p><b>Why Route 1?</b> {decider ? `It ${decider.wins} than Route 2.` : "It ties with Route 2 on every measure."}</p>
-      <p className="compare">Route 1 vs Route 2: {CRITERIA.map((c) =>
-        <span key={c.name} className={c === decider ? "decider" : undefined}>{c.name} {c.show(c.get(first))} vs {c.show(c.get(second))}</span>)}
-      </p>
-    </div>
-  );
-}
 
 function RouteCard({ route, index, pressed, onClick }) {
   return (
@@ -100,7 +80,7 @@ function App() {
             {plan && plan.routes.length < 3 && <p className="alert">Only {plan.routes.length} distinct truck route(s) found.</p>}
           </div>
           {plan && <div className="results">
-            {plan.routes.length > 1 && <Why first={plan.routes[0]} second={plan.routes[1]} />}
+            <Why routes={plan.routes} />
             {plan.routes.map((r, i) => <RouteCard key={r.id} route={r} index={i} pressed={r.id === selected} onClick={() => setSelected(r.id)} />)}
             {route && <div className="card checkpoints">
               <h2>Route {plan.routes.indexOf(route) + 1} checkpoints</h2>
